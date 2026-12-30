@@ -159,6 +159,16 @@ def test_singleton_arrays_are_compacted(tmp_path):
         json.loads(path.read_text(), object_hook=check_properties)
 
 
+def test_public_address_uses_compact_iri(tmp_path):
+    _, files = generate("Object", 24, 42, tmp_path)
+    documents = load_all(files)
+    for prop in ("to", "cc", "bto", "bcc"):
+        addresses = [obj[prop] for _, obj in documents if prop in obj]
+        assert "as:Public" in addresses, prop
+        assert f"{AS_CONTEXT}#Public" not in addresses, prop
+        assert "Public" not in addresses, prop
+
+
 def test_link_family_has_href(tmp_path):
     _, files = generate("Link", 30, 21, tmp_path)
     for name, obj in load_all(files):

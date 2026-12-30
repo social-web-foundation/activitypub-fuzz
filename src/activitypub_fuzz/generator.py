@@ -271,7 +271,7 @@ class FuzzGenerator:
         if pick == 0:
             doc[prop] = values.actor_uri(rng)
         elif pick == 1:
-            doc[prop] = "https://www.w3.org/ns/activitystreams#Public"
+            doc[prop] = "as:Public"
         elif pick == 2:
             doc[prop] = self._actor_obj(rng)
         elif pick == 3:

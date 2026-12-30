@@ -118,7 +118,7 @@ def filter_closure(parent_type: str) -> frozenset[str]:
 # kind codes -> how the generator builds values
 # ref       : Object | Link value (URI string, embedded object, or Link)
 # actor     : actor-typed value (URI or embedded actor object)
-# address   : actor value or the constant "Public"
+# address   : actor value or the compact IRI "as:Public"
 # media     : Image (URI or object) or Link
 # text      : string or language map (content/summary/name)
 # items     : collection items list (items/orderedItems)
