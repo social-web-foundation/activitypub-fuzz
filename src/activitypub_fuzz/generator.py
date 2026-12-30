@@ -153,7 +153,7 @@ class FuzzGenerator:
                 document["oneOf" if roll < 0.45 else "anyOf"] = options
             else:
                 document["oneOf"] = options
-                document["anyOf"] = [self._note_obj(rng)]
+                document["anyOf"] = self._note_obj(rng)
             if rng.random() < 0.4:
                 closed_roll = rng.random()
                 if closed_roll < 0.5:
@@ -172,11 +172,9 @@ class FuzzGenerator:
             "CollectionPage",
             "OrderedCollectionPage",
         ):
-            self._attach_items(rng, document, typ, "items", index)
+            item_count = self._attach_items(rng, document, typ, "items", index)
             if rng.random() < 0.7:
-                document["totalItems"] = len(
-                    document.get("orderedItems", document.get("items", []))
-                )
+                document["totalItems"] = item_count
             if typ.endswith("Page"):
                 document["partOf"] = ids.identifier(rng, typ, index)
                 if rng.random() < 0.5:
@@ -271,9 +269,9 @@ class FuzzGenerator:
         forms = ("uri", "public", "object", "uri-array", "mixed")
         pick = self._cycle(f"address:{prop}", len(forms))
         if pick == 0:
-            doc[prop] = [values.actor_uri(rng)]
+            doc[prop] = values.actor_uri(rng)
         elif pick == 1:
-            doc[prop] = ["https://www.w3.org/ns/activitystreams#Public"]
+            doc[prop] = "https://www.w3.org/ns/activitystreams#Public"
         elif pick == 2:
             doc[prop] = self._actor_obj(rng)
         elif pick == 3:
@@ -310,7 +308,7 @@ class FuzzGenerator:
         else:
             doc[prop + "Map"] = values.language_map(rng, values.sentence(rng))
 
-    def _attach_items(self, rng, doc, typ, prop, index):
+    def _attach_items(self, rng, doc, typ, prop, index) -> int:
         key = "orderedItems" if typ.startswith("Ordered") else "items"
         forms = ("objects", "uris", "mixed", "links")
         pick = self._cycle(f"items:{typ}", len(forms))
@@ -328,7 +326,8 @@ class FuzzGenerator:
             ]
         else:
             items = [values.media_link(rng, ids.identifier(rng, "note", index))]
-        doc[key] = items
+        doc[key] = items[0] if key == "items" and len(items) == 1 else items
+        return len(items)
 
     def _attach_location(self, rng, doc, typ, prop, index):
         if self._cycle("location", 2) == 0:
@@ -479,8 +478,9 @@ class FuzzGenerator:
             if rng.random() < 0.7:
                 doc["vcard:hasEmail"] = f"mailto:{user}@{domain}"
             if rng.random() < 0.6:
+                types = list(rng.choice(values.VCARD_TEL_TYPE_SETS))
                 doc["vcard:hasTelephone"] = {
-                    "type": list(rng.choice(values.VCARD_TEL_TYPE_SETS)),
+                    "type": types[0] if len(types) == 1 else types,
                     "vcard:hasValue": f"tel:+1-555-010{rng.randrange(0, 10)}",
                 }
             if rng.random() < 0.6:

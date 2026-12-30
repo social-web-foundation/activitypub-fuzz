@@ -147,6 +147,18 @@ def test_functional_props_single_valued(tmp_path):
                 assert not isinstance(value, list), (name, key)
 
 
+def test_singleton_arrays_are_compacted(tmp_path):
+    def check_properties(obj):
+        for key, value in obj.items():
+            if isinstance(value, list) and len(value) == 1:
+                assert key == "orderedItems", (path.name, key, value)
+        return obj
+
+    _, files = generate("Object", 240, 42, tmp_path)
+    for path in files:
+        json.loads(path.read_text(), object_hook=check_properties)
+
+
 def test_link_family_has_href(tmp_path):
     _, files = generate("Link", 30, 21, tmp_path)
     for name, obj in load_all(files):
@@ -160,8 +172,16 @@ def test_ordered_collections_use_ordered_items(tmp_path):
         t = top_type(obj)
         if t.startswith("Ordered"):
             assert "items" not in obj, (name, "items on Ordered type")
+            assert isinstance(obj["orderedItems"], list), name
         elif t in ("Collection", "CollectionPage"):
             assert "orderedItems" not in obj, (name, "orderedItems on unordered")
+
+
+def test_single_collection_item_is_a_standalone_link(tmp_path):
+    _, files = generate("Collection", 16, 13, tmp_path)
+    collections = [obj for _, obj in load_all(files) if top_type(obj) == "Collection"]
+    single = next(obj for obj in collections if obj.get("totalItems") == 1)
+    assert single["items"]["type"] == "Link"
 
 
 def test_start_index_only_on_ordered_collection_page(tmp_path):
