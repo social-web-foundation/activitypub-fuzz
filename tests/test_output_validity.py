@@ -37,7 +37,6 @@ FUNCTIONAL = frozenset(
         "last",
         "latitude",
         "longitude",
-        "location",
         "mediaType",
         "next",
         "partOf",
@@ -187,11 +186,16 @@ def test_ordered_collections_use_ordered_items(tmp_path):
             assert "orderedItems" not in obj, (name, "orderedItems on unordered")
 
 
-def test_single_collection_item_is_a_standalone_link(tmp_path):
-    _, files = generate("Collection", 16, 13, tmp_path)
-    collections = [obj for _, obj in load_all(files) if top_type(obj) == "Collection"]
-    single = next(obj for obj in collections if obj.get("totalItems") == 1)
-    assert single["items"]["type"] == "Link"
+def test_collection_counts_match_compacted_items(tmp_path):
+    _, files = generate("Collection", 80, 13, tmp_path)
+    counts = set()
+    for name, obj in load_all(files):
+        items = obj.get("items", obj.get("orderedItems"))
+        if "totalItems" in obj:
+            count = len(items) if isinstance(items, list) else 1
+            assert obj["totalItems"] == count, name
+            counts.add(count)
+    assert 1 in counts and max(counts) > 1
 
 
 def test_start_index_only_on_ordered_collection_page(tmp_path):
@@ -201,12 +205,12 @@ def test_start_index_only_on_ordered_collection_page(tmp_path):
             assert top_type(obj) == "OrderedCollectionPage", name
 
 
-def test_question_uses_oneof_or_anyof(tmp_path):
+def test_question_has_at_most_one_option_property(tmp_path):
     _, files = generate("Activity", 120, 31, tmp_path)
     questions = [o for _, o in load_all(files) if top_type(o) == "Question"]
     assert questions, "expected Question objects in Activity run"
     for obj in questions:
-        assert "oneOf" in obj or "anyOf" in obj, obj.get("id")
+        assert not ("oneOf" in obj and "anyOf" in obj), obj.get("id")
         assert "object" not in obj, obj.get("id")
 
 

@@ -117,13 +117,13 @@ def filter_closure(parent_type: str) -> frozenset[str]:
 
 # kind codes -> how the generator builds values
 # ref       : Object | Link value (URI string, embedded object, or Link)
-# actor     : actor-typed value (URI or embedded actor object)
+# actor     : actor IRI, embedded actor, or Link where allowed
 # address   : actor value or the compact IRI "as:Public"
 # media     : Image (URI or object) or Link
 # text      : string or language map (content/summary/name)
 # items     : collection items list (items/orderedItems)
 # collection: Collection/Page/Link value for current/first/last/next/prev/partOf/replies
-# options   : Question oneOf/anyOf lists
+# options   : Question oneOf/anyOf values
 # closed    : Question closed: dateTime | boolean | Object | Link
 # source    : AP source {content, mediaType}
 _PROPERTY_META: dict[str, dict] = {
@@ -283,14 +283,18 @@ _PROPERTY_META: dict[str, dict] = {
     "subject": {
         "domains": frozenset({"Relationship"}),
         "functional": True,
-        "kind": "ref",
+        "kind": "actor",
     },
     "relationship": {
         "domains": frozenset({"Relationship"}),
         "functional": False,
         "kind": "url",
     },
-    "describes": {"domains": frozenset({"Profile"}), "functional": True, "kind": "ref"},
+    "describes": {
+        "domains": frozenset({"Profile"}),
+        "functional": True,
+        "kind": "actor",
+    },
     "deleted": {
         "domains": frozenset({"Tombstone"}),
         "functional": True,

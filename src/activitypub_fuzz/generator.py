@@ -8,7 +8,7 @@ Rules enforced here (beyond the vocabulary tables):
 - ``orderedItems`` is used for Ordered collections/pages, ``items`` otherwise.
 - ``startIndex`` appears only on OrderedCollectionPage.
 - Non-functional properties rotate value forms via a per-property cursor so
-  that long runs cover string/object/array/mixed ranges.
+  that long runs cover IRIs, embedded Objects, Links, and their combinations.
 """
 
 import json
@@ -18,6 +18,7 @@ from activitypub_fuzz import ids, values
 from activitypub_fuzz.vocabulary import (
     ACTOR_TYPES,
     AP_CONTEXT,
+    PROPERTIES_META,
     TYPE_PARENTS,
     filter_closure,
     properties_for,
@@ -38,6 +39,31 @@ LINK_FAMILY = frozenset({"Link", "Mention"})
 NOTEISH = ("Note", "Article", "Page", "Document")
 
 ACTOR_TYPE_LIST = sorted(ACTOR_TYPES)
+
+SINGLE_REFERENCES = (("iri",), ("object",), ("link",))
+REFERENCE_FORMS = (
+    *SINGLE_REFERENCES,
+    ("iri", "iri"),
+    ("object", "object"),
+    ("link", "link"),
+    ("iri", "object"),
+    ("iri", "link"),
+    ("object", "link"),
+    ("iri", "object", "link"),
+)
+ADDRESS_FORMS = (("public",), *REFERENCE_FORMS)
+PROPERTY_FORMS = {
+    "url": tuple(form for form in REFERENCE_FORMS if "object" not in form),
+    "replies": (("iri",), ("object",)),
+    "describes": (("iri",), ("object",)),
+    "tag": (
+        *REFERENCE_FORMS,
+        ("mention",),
+        ("mention", "mention"),
+        ("mention", "object"),
+    ),
+    "closed": (("datetime",), ("boolean",), *REFERENCE_FORMS),
+}
 
 
 class FuzzGenerator:
@@ -84,12 +110,12 @@ class FuzzGenerator:
         self._mandatory(rng, document, typ, index)
 
         for prop in properties_for(typ):
-            if prop in document:
+            if prop in document or prop in ("items", "totalItems"):
                 continue
             if typ in INTRANSITIVE and prop == "object":
                 continue  # Question/Arrive/Travel carry no object
             if typ == "Question" and prop in ("oneOf", "anyOf", "closed"):
-                continue  # already set as a set in _mandatory
+                continue
             if prop == "source":
                 if rng.random() < 0.5:
                     document[prop] = {
@@ -132,14 +158,12 @@ class FuzzGenerator:
                 document["width"] = rng.randrange(16, 2048)
             return
         if typ == "Relationship":
-            document["subject"] = self._actor_obj(rng)
+            self._attach_ref(rng, document, typ, "subject", index)
             document["relationship"] = rng.choice(values.REL_TERMS)
-            document["object"] = (
-                self._actor_obj(rng) if rng.random() < 0.5 else values.actor_uri(rng)
-            )
+            self._attach_ref(rng, document, typ, "object", index)
             return
         if typ == "Profile":
-            document["describes"] = self._actor_obj(rng)
+            self._attach_ref(rng, document, typ, "describes", index)
             return
         if typ == "Tombstone":
             document["formerType"] = rng.choice(("Note", "Article", "Page", "Person"))
@@ -147,24 +171,12 @@ class FuzzGenerator:
                 document["deleted"] = values.datetime_string(rng)
             return
         if typ == "Question":
-            options = [self._note_obj(rng) for _ in range(rng.randrange(2, 5))]
-            roll = rng.random()
-            if roll < 0.75:
-                document["oneOf" if roll < 0.45 else "anyOf"] = options
-            else:
-                document["oneOf"] = options
-                document["anyOf"] = self._note_obj(rng)
+            options = (None, "oneOf", "anyOf")
+            prop = options[self._cycle("question-options", len(options))]
+            if prop:
+                self._attach_ref(rng, document, typ, prop, index)
             if rng.random() < 0.4:
-                closed_roll = rng.random()
-                if closed_roll < 0.5:
-                    document["closed"] = values.datetime_string(rng)
-                elif closed_roll < 0.8:
-                    document["closed"] = rng.choice([True, False])
-                else:
-                    document["closed"] = {
-                        "type": "Note",
-                        "content": values.sentence(rng),
-                    }
+                self._attach_ref(rng, document, typ, "closed", index)
             return
         if typ in (
             "Collection",
@@ -172,23 +184,17 @@ class FuzzGenerator:
             "CollectionPage",
             "OrderedCollectionPage",
         ):
-            item_count = self._attach_items(rng, document, typ, "items", index)
+            items = self._reference_values(rng, typ, "items", index)
+            if typ.startswith("Ordered"):
+                document["orderedItems"] = items
+            else:
+                document["items"] = items[0] if len(items) == 1 else items
             if rng.random() < 0.7:
-                document["totalItems"] = item_count
+                document["totalItems"] = len(items)
             if typ.endswith("Page"):
-                document["partOf"] = ids.identifier(rng, typ, index)
-                if rng.random() < 0.5:
-                    document["next"] = ids.identifier(rng, typ, index)
-                if rng.random() < 0.5:
-                    document["prev"] = ids.identifier(rng, typ, index)
+                self._attach_ref(rng, document, typ, "partOf", index)
                 if typ == "OrderedCollectionPage" and rng.random() < 0.7:
                     document["startIndex"] = rng.randrange(0, 10_000)
-            return
-        if typ in INTRANSITIVE:
-            return  # Question handled above; Arrive/Travel rely on actor/object range
-
-    def _type_matches_object(self, typ: str, prop: str) -> dict | str:
-        return self._note_obj(self._rng)
 
     # ------------------------------------------------------------ cursors
 
@@ -200,103 +206,105 @@ class FuzzGenerator:
     # ------------------------------------------------------ property glue
 
     def _attach(self, rng, document: dict, typ: str, prop: str, index: int) -> None:
-        kind = self._kind(prop)
-        if prop == "location":
-            handler = self._attach_location
-        elif prop == "tag":
-            handler = self._attach_tag
-        elif prop == "url":
-            handler = self._attach_url
-        elif prop == "items":
-            handler = self._attach_items
-        elif prop in ("oneOf", "anyOf", "closed", "source", "endpoints"):
-            handler = lambda r, d, t, p, i: None  # handled in _mandatory/skip
-        else:
-            handler = {
-                "ref": self._attach_ref,
-                "actor": self._attach_actor,
-                "address": self._attach_address,
-                "media": self._attach_media,
-                "text": self._attach_text,
-                "collection": self._attach_collection,
-                "datetime": self._attach_datetime,
-                "duration": self._attach_duration,
-                "float": self._attach_flat_float,
-                "pct-float": self._attach_flat_float,
-                "nn-float": self._attach_flat_float,
-                "nnint": self._attach_flat_int,
-                "lang": self._attach_flat_lang,
-                "mime": self._attach_flat_mime,
-                "units": self._attach_flat_units,
-                "username": self._attach_flat_username,
-                "url": self._attach_flat_uri,
-                "type": self._attach_flat_formertype,
-            }[kind]
+        kind = PROPERTIES_META[prop]["kind"]
+        if kind in ("ref", "actor", "address", "media", "collection"):
+            self._attach_ref(rng, document, typ, prop, index)
+            return
+        if kind == "endpoints":
+            return
+        handler = {
+            "text": self._attach_text,
+            "datetime": self._attach_datetime,
+            "duration": self._attach_duration,
+            "float": self._attach_flat_float,
+            "pct-float": self._attach_flat_float,
+            "nn-float": self._attach_flat_float,
+            "nnint": self._attach_flat_int,
+            "lang": self._attach_flat_lang,
+            "mime": self._attach_flat_mime,
+            "units": self._attach_flat_units,
+            "username": self._attach_flat_username,
+            "url": self._attach_flat_uri,
+            "type": self._attach_flat_formertype,
+        }[kind]
         handler(rng, document, typ, prop, index)
 
-    def _kind(self, prop: str) -> str:
-        from activitypub_fuzz.vocabulary import PROPERTIES_META
-
-        return PROPERTIES_META[prop]["kind"]
-
     def _attach_ref(self, rng, doc, typ, prop, index):
-        forms = ("uri", "object", "uri-array", "object-array", "mixed-array", "link")
-        pick = self._cycle(f"ref:{prop}", len(forms))
-        if pick == 0:
-            doc[prop] = values.ref(rng, typ, index)
-        elif pick == 1:
-            doc[prop] = self._context_obj(rng, prop)
-        elif pick == 2:
-            doc[prop] = [
-                values.ref(rng, typ, index) for _ in range(rng.randrange(2, 4))
-            ]
-        elif pick == 3:
-            doc[prop] = [
-                self._context_obj(rng, prop) for _ in range(rng.randrange(2, 3))
-            ]
-        elif pick == 4:
-            doc[prop] = [values.ref(rng, typ, index), self._context_obj(rng, prop)]
-        else:
-            doc[prop] = values.media_link(rng, values.ref(rng, typ, index))
+        parts = self._reference_values(rng, typ, prop, index)
+        doc[prop] = parts[0] if len(parts) == 1 else parts
 
-    def _attach_actor(self, rng, doc, typ, prop, index):
-        if self._cycle(f"actor:{prop}", 2) == 0:
-            doc[prop] = values.actor_uri(rng)
+    def _reference_values(self, rng, typ, prop, index):
+        meta = PROPERTIES_META[prop]
+        if prop in PROPERTY_FORMS:
+            forms = PROPERTY_FORMS[prop]
+        elif meta["functional"]:
+            forms = SINGLE_REFERENCES
+        elif meta["kind"] == "address":
+            forms = ADDRESS_FORMS
         else:
-            doc[prop] = self._actor_obj(rng)
+            forms = REFERENCE_FORMS
 
-    def _attach_address(self, rng, doc, typ, prop, index):
-        forms = ("uri", "public", "object", "uri-array", "mixed")
-        pick = self._cycle(f"address:{prop}", len(forms))
-        if pick == 0:
-            doc[prop] = values.actor_uri(rng)
-        elif pick == 1:
-            doc[prop] = "as:Public"
-        elif pick == 2:
-            doc[prop] = self._actor_obj(rng)
-        elif pick == 3:
-            doc[prop] = [values.actor_uri(rng), values.actor_uri(rng)]
-        else:
-            doc[prop] = [values.actor_uri(rng), self._actor_obj(rng)]
+        key = prop
+        if prop == "items" or (typ == "Relationship" and prop == "object"):
+            key = f"{typ}:{prop}"
+        form = forms[self._cycle(key, len(forms))]
+        if len(form) == 2 and form[0] == form[1]:
+            form = (form[0],) * rng.randrange(2, 5)
+        return [self._reference_part(rng, typ, prop, index, part) for part in form]
 
-    def _attach_media(self, rng, doc, typ, prop, index):
-        forms = ("uri", "image", "link", "mixed")
-        pick = self._cycle(f"media:{prop}", len(forms))
-        if pick == 0:
-            doc[prop] = values.image_uri(rng)
-        elif pick == 1:
-            doc[prop] = {
-                "type": "Image",
-                "url": values.image_uri(rng),
-                "mediaType": rng.choice(values.IMAGE_MEDIA_TYPES),
+    def _reference_part(self, rng, typ, prop, index, part):
+        if part == "public":
+            return "as:Public"
+        if part == "mention":
+            return {
+                "type": "Mention",
+                "href": values.actor_uri(rng),
+                "name": values.display_name(rng),
             }
-        elif pick == 2:
-            doc[prop] = {"type": "Link", "href": values.image_uri(rng)}
+        if part == "datetime":
+            return values.datetime_string(rng)
+        if part == "boolean":
+            return rng.choice([True, False])
+
+        kind = PROPERTIES_META[prop]["kind"]
+        if kind in ("actor", "address") or (typ == "Relationship" and prop == "object"):
+            if part == "object":
+                return self._actor_obj(rng)
+            iri = values.actor_uri(rng)
+        elif kind == "media":
+            iri = values.image_uri(rng)
+            if part == "object":
+                return {
+                    "type": "Image",
+                    "url": iri,
+                    "mediaType": rng.choice(values.IMAGE_MEDIA_TYPES),
+                }
+            if part == "link":
+                return {"type": "Link", "href": iri}
+        elif kind == "collection":
+            page = prop not in ("partOf", "replies")
+            iri = ids.identifier(rng, "page" if page else "collection", index)
+            if part == "object":
+                return self._collection_obj(rng, typ, iri, page, index)
+        elif prop == "location":
+            if part == "object":
+                return values.place(rng)
+            iri = ids.identifier(rng, "place", index)
+        elif prop == "tag":
+            iri = ids.identifier(rng, "hashtag", index)
+            if part == "object":
+                return {"type": "Note", "id": iri, "name": "#" + values.word(rng)}
         else:
-            doc[prop] = [
-                values.image_uri(rng),
-                {"type": "Image", "url": values.image_uri(rng)},
-            ]
+            if part == "object":
+                return self._note_obj(rng)
+            iri = values.ref(rng, "note" if prop == "items" else typ, index)
+
+        if part == "link":
+            return values.media_link(rng, iri)
+        if prop == "closed":
+            # The AS2 context coerces bare strings here to xsd:dateTime.
+            return {"id": iri}
+        return iri
 
     def _attach_text(self, rng, doc, typ, prop, index):
         forms = ("plain", "markup", "map")
@@ -307,99 +315,6 @@ class FuzzGenerator:
             doc[prop] = values.markup(rng)
         else:
             doc[prop + "Map"] = values.language_map(rng, values.sentence(rng))
-
-    def _attach_items(self, rng, doc, typ, prop, index) -> int:
-        key = "orderedItems" if typ.startswith("Ordered") else "items"
-        forms = ("objects", "uris", "mixed", "links")
-        pick = self._cycle(f"items:{typ}", len(forms))
-        if pick == 0:
-            items = [self._note_obj(rng) for _ in range(rng.randrange(2, 5))]
-        elif pick == 1:
-            items = [
-                ids.identifier(rng, "note", index) for _ in range(rng.randrange(2, 5))
-            ]
-        elif pick == 2:
-            items = [
-                ids.identifier(rng, "note", index),
-                self._note_obj(rng),
-                values.actor_uri(rng),
-            ]
-        else:
-            items = [values.media_link(rng, ids.identifier(rng, "note", index))]
-        doc[key] = items[0] if key == "items" and len(items) == 1 else items
-        return len(items)
-
-    def _attach_location(self, rng, doc, typ, prop, index):
-        if self._cycle("location", 2) == 0:
-            doc[prop] = values.place(rng)
-        else:
-            doc[prop] = ids.identifier(rng, "place", index)
-
-    def _attach_tag(self, rng, doc, typ, prop, index):
-        forms = ("mention", "hashtag", "mention-array", "mixed")
-        pick = self._cycle(f"tag:{prop}", len(forms))
-        if pick == 0:
-            doc[prop] = {
-                "type": "Mention",
-                "href": values.actor_uri(rng),
-                "name": values.display_name(rng),
-            }
-        elif pick == 1:
-            doc[prop] = {
-                "type": "Note",
-                "id": ids.identifier(rng, "hashtag", index),
-                "name": "#" + values.word(rng),
-            }
-        elif pick == 2:
-            doc[prop] = [
-                {
-                    "type": "Mention",
-                    "href": values.actor_uri(rng),
-                    "name": values.display_name(rng),
-                }
-                for _ in range(rng.randrange(2, 3))
-            ]
-        else:
-            doc[prop] = [
-                {"type": "Mention", "href": values.actor_uri(rng)},
-                {"type": "Note", "name": "#" + values.word(rng)},
-            ]
-
-    def _attach_url(self, rng, doc, typ, prop, index):
-        forms = ("uri", "link", "uri-array", "mixed")
-        pick = self._cycle("url", len(forms))
-        if pick == 0:
-            doc[prop] = ids.identifier(rng, typ, index)
-        elif pick == 1:
-            doc[prop] = values.media_link(rng, ids.identifier(rng, typ, index))
-        elif pick == 2:
-            doc[prop] = [
-                ids.identifier(rng, typ, index) for _ in range(rng.randrange(2, 3))
-            ]
-        else:
-            doc[prop] = [
-                ids.identifier(rng, typ, index),
-                values.media_link(rng, ids.identifier(rng, typ, index)),
-            ]
-
-    def _attach_collection(self, rng, doc, typ, prop, index):
-        forms = ("object", "uri", "link")
-        pick = self._cycle(f"coll:{prop}", len(forms))
-        if pick == 0:
-            page_type = (
-                "OrderedCollectionPage"
-                if typ.startswith("Ordered")
-                else "CollectionPage"
-            )
-            doc[prop] = {
-                "type": page_type,
-                "id": ids.identifier(rng, "page", index),
-                "partOf": ids.identifier(rng, "collection", index),
-            }
-        elif pick == 1:
-            doc[prop] = ids.identifier(rng, "collection", index)
-        else:
-            doc[prop] = values.media_link(rng, ids.identifier(rng, "collection", index))
 
     def _attach_datetime(self, rng, doc, typ, prop, index):
         doc[prop] = values.datetime_string(rng)
@@ -440,6 +355,15 @@ class FuzzGenerator:
 
     # ------------------------------------------------------ object builders
 
+    def _collection_obj(self, rng, typ, iri, page, index) -> dict:
+        target = "CollectionPage" if page else "Collection"
+        if typ.startswith("Ordered"):
+            target = "Ordered" + target
+        obj = {"type": target, "id": iri}
+        if page:
+            obj["partOf"] = ids.identifier(rng, "collection", index)
+        return obj
+
     def _actor_obj(self, rng) -> dict:
         actor: dict = {
             "type": rng.choice(ACTOR_TYPE_LIST),
@@ -462,11 +386,6 @@ class FuzzGenerator:
         if rng.random() < 0.5:
             note["content"] = values.sentence(rng)
         return note
-
-    def _context_obj(self, rng, prop: str) -> dict:
-        if prop == "location":
-            return values.place(rng)
-        return self._note_obj(rng)
 
     # -------------------------------------------------------------- vCard
 

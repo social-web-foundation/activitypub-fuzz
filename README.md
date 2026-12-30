@@ -6,7 +6,8 @@ documents for fuzz testing ActivityPub servers and clients.
 ## Usage
 
 ```sh
-uv run activitypub-fuzz --count 100 --directory /tmp/fuzz --parent-type Object --seed 42
+uv run activitypub-fuzz --count 100 --directory /tmp/fuzz \
+  --parent-type Object --seed 42
 ```
 
 Flags:
@@ -26,9 +27,11 @@ the run (one-based), and *type* is the lowercase primary AS2 type.
 Every document is a legal, compacted AS2 document — `@context` is always the
 official `https://www.w3.org/ns/activitystreams` IRI, so all property terms
 are compact (plus `vcard:` terms from the same context's prefix mapping).
-Object properties cycle through their full value range: URI strings, embedded
-objects, arrays of either, mixed arrays, and natural-language maps.
-Non-functional properties deliberately vary form run over run.
+Each property that accepts both Objects and Links rotates through IRI strings,
+embedded Objects, and Links. For multi-valued properties the rotation also
+includes arrays of each kind, each pair of kinds, and all three together.
+Single values stand alone except in `orderedItems`, which is always an array.
+Text properties also vary between plain text, markup, and language maps.
 
 ActivityPub extensions are included where the spec defines them: `source`,
 `preferredUsername`, `inbox`, `outbox`, `followers`, `following`, `liked`,
@@ -36,12 +39,12 @@ ActivityPub extensions are included where the spec defines them: `source`,
 Actors and Places may carry vCard typed nodes (`vcard:Individual`,
 `vcard:Location`) and `vcard:has*` properties, also under the same context.
 
-Legality guards baked in: `href` is mandatory on `Link`/`Mention`;
-`Relationship` always reifies subject/relationship/object;
-`Question` (intransitive) never carries `object` and uses `oneOf`/`anyOf`;
-`orderedItems` only on Ordered collections/pages; `startIndex` only on
-`OrderedCollectionPage`; functional properties stay single-valued;
-datetime/duration values are valid XML Schema lexical forms.
+Every `Link` and `Mention` has an `href`. A `Relationship` always includes
+`subject`, `relationship`, and `object`. A `Question` never carries `object` and
+has at most one of `oneOf` and `anyOf`. Open-ended questions omit both.
+Only ordered collections and pages use `orderedItems`, and only
+`OrderedCollectionPage` uses `startIndex`. Functional properties stay
+single-valued. Dates and durations use XML Schema lexical forms.
 
 ## Development
 
