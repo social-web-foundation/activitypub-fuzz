@@ -14,7 +14,7 @@ Rules enforced here (beyond the vocabulary tables):
 import json
 from pathlib import Path
 
-from activitypub_fuzz import ids, values
+from activitypub_fuzz import extensions, ids, values
 from activitypub_fuzz.vocabulary import (
     ACTOR_TYPES,
     AP_CONTEXT,
@@ -131,6 +131,11 @@ class FuzzGenerator:
                 self._attach(rng, document, typ, prop, index)
 
         self._inject_vcard(rng, document, typ)
+        choices = extensions.variants(typ)
+        key = f"extensions:{typ}"
+        if key not in self._cursor:
+            self._cursor[key] = rng.randrange(len(choices))
+        extensions.extend(rng, document, typ, choices[self._cycle(key, len(choices))])
         return document
 
     def _type_value(self, rng, typ: str) -> str | list[str]:

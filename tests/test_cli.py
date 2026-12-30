@@ -55,7 +55,9 @@ def test_main_creates_directory_and_files(tmp_path):
     assert len(files) == 5
     for f in files:
         obj = json.loads(f.read_text())
-        assert obj["@context"] == "https://www.w3.org/ns/activitystreams"
+        context = obj["@context"]
+        first = context[0] if isinstance(context, list) else context
+        assert first == "https://www.w3.org/ns/activitystreams"
 
 
 def test_main_reproducible_with_seed(tmp_path):

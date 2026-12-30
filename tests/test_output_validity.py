@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from activitypub_fuzz.extensions import EXTENSIONS
 from activitypub_fuzz.generator import FuzzGenerator
 from activitypub_fuzz.vocabulary import (
     ACTOR_TYPES,
@@ -13,6 +14,21 @@ from activitypub_fuzz.vocabulary import (
 )
 
 AS_CONTEXT = "https://www.w3.org/ns/activitystreams"
+ARRAY_TERMS = {
+    AS_CONTEXT: {"orderedItems"},
+    "https://www.w3.org/ns/did/v1": {"assertionMethod"},
+    "https://w3id.org/fep/22cd": {"translations", "translator"},
+    "https://w3id.org/fep/336f": {"coauthors"},
+    "https://w3id.org/fep/5e53": {"xRobotsTag", "SPC"},
+    "https://w3id.org/fep/844e": {"implements"},
+    "https://w3id.org/fep/888d": {"exampleC"},
+    "https://raw.codeberg.page/fediverse/fep/fep/888d/context-alternate.jsonld": {
+        "exampleC"
+    },
+    "https://w3id.org/fep/8a8e": {"category"},
+    "https://w3id.org/fep/a070": {"orderedTag", "orderedAttachment"},
+    "https://w3id.org/fep/f799": {"controlledOrigin"},
+}
 DATETIME_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$"
 )
@@ -87,11 +103,16 @@ def types_of(obj):
     return t if isinstance(t, list) else [t]
 
 
+def contexts(obj):
+    context = obj["@context"]
+    return context if isinstance(context, list) else [context]
+
+
 def test_all_files_parse_with_context(tmp_path):
     _, files = generate("Object", 40, 42, tmp_path)
     assert len(files) == 40
     for name, obj in load_all(files):
-        assert obj["@context"] == AS_CONTEXT, name
+        assert contexts(obj)[0] == AS_CONTEXT, name
         assert "type" in obj, name
 
 
@@ -117,9 +138,15 @@ def test_respects_closure(tmp_path):
             assert set(as2_types) <= closure, (parent, name, as2_types)
 
 
-def test_compact_terms_only_official_roots(tmp_path):
-    for name, obj in load_all(generate("Object", 60, 3, tmp_path)[1]):
+def test_compact_terms_belong_to_declared_contexts(tmp_path):
+    for name, obj in load_all(generate("Object", 240, 3, tmp_path)[1]):
         allowed = set(properties_for(top_type(obj))) | {"id", "type"}
+        for ext in EXTENSIONS:
+            if top_type(obj) in ext.domains and ext.uri in contexts(obj):
+                allowed.update(ext.fields)
+        for entry in contexts(obj):
+            if isinstance(entry, dict):
+                allowed.update(key for key in entry if ":" in key)
         if top_type(obj).startswith("Ordered"):
             allowed.add("orderedItems")  # compacted form of items on Ordered*
         for key in obj:
@@ -147,15 +174,23 @@ def test_functional_props_single_valued(tmp_path):
 
 
 def test_singleton_arrays_are_compacted(tmp_path):
-    def check_properties(obj):
+    def check_properties(obj, containers):
         for key, value in obj.items():
-            if isinstance(value, list) and len(value) == 1:
-                assert key == "orderedItems", (path.name, key, value)
-        return obj
+            if key in containers:
+                assert isinstance(value, list), (name, key, value)
+            elif isinstance(value, list):
+                assert len(value) != 1, (name, key, value)
+            for child in value if isinstance(value, list) else [value]:
+                if isinstance(child, dict):
+                    check_properties(child, containers)
 
     _, files = generate("Object", 240, 42, tmp_path)
-    for path in files:
-        json.loads(path.read_text(), object_hook=check_properties)
+    for name, obj in load_all(files):
+        containers = set()
+        for ctx in contexts(obj):
+            if isinstance(ctx, str):
+                containers.update(ARRAY_TERMS.get(ctx, ()))
+        check_properties(obj, containers)
 
 
 def test_public_address_uses_compact_iri(tmp_path):
