@@ -14,7 +14,7 @@ Flags:
 
 - `--count N` — positive integer; generates exactly N documents.
 - `--directory DIR` — output directory, created if missing.
-- `--parent-type T` — one of `Object`, `Link`, `Activity`, `Collection`,
+- `--parent-type T` — one of `Object`, `Activity`, `Collection`,
   `Actor`, `Content`. `Actor` covers the five actor types; `Content` covers
   the content-bearing object types. Other families include all subtypes.
 - `--seed N` — optional; identical reruns produce byte-identical output.
@@ -27,6 +27,8 @@ the run (one-based), and *type* is the lowercase primary AS2 type.
 The generator produces compacted AS2 documents. The official
 `https://www.w3.org/ns/activitystreams` context appears on its own or
 first in an array of contexts.
+The first root type is always `Object` or one of its AS2 subtypes.
+`Link` and `Mention` occur only as embedded values.
 Each property that accepts both Objects and Links rotates through IRI strings,
 embedded Objects, and Links. For multi-valued properties the rotation also
 includes arrays of each kind, each pair of kinds, and all three together.
@@ -54,12 +56,20 @@ applicable extensions, starting at a seed-dependent position. A document
 includes an extension URI only when it uses terms from that context.
 Short runs may sample only part of the vocabulary.
 
-The [extension registry](src/activitypub_fuzz/extensions/) covers 60 context
-URIs. It uses one URI per context version. Examples include
+The [extension registry](src/activitypub_fuzz/extensions/) covers 60 remote
+context URIs. It uses one URI per context version. Examples include
 `webfinger` on actors, `thread` on posts, `orderType` on ordered collections,
 and `eventStatus` on events. Embedded objects can introduce terms too, such
 as a `Hashtag` in `tag` or a `Multikey` in `assertionMethod`. Public keys
 are fixed examples. The generator does not sign documents.
+
+The generator also uses selected [Schema.org](https://schema.org/) types
+and properties. Following [AS2 Core §4.4](https://www.w3.org/TR/activitystreams-core/#activities),
+a `Like` can also have the type `LikeAction` and an `actionStatus`.
+An inline context maps these names to `https://schema.org/` IRIs.
+Only conflicting names use the `schema:` prefix. For example, a `Place`
+can also be a `schema:Place` with `geo` coordinates expressed as
+`schema:latitude` and `schema:longitude`.
 
 When terms conflict, a final inline context maps qualified names such as
 `gts:canReply` and `fep171b:canReply` to their respective IRIs. It also

@@ -34,7 +34,7 @@ VCARD_ACTOR_TYPE_TERMS = {
 
 VCARD_TYPED_CONTENT = {"Place": "vcard:Location"}
 
-LINK_FAMILY = frozenset({"Link", "Mention"})
+ROOT_TYPES = filter_closure("Object")
 
 NOTEISH = ("Note", "Article", "Page", "Document")
 
@@ -82,11 +82,13 @@ class FuzzGenerator:
     ) -> list[Path]:
         if count <= 0:
             raise ValueError("count must be a positive integer")
+        closure = sorted(filter_closure(parent_type))
+        if not ROOT_TYPES.issuperset(closure):
+            raise ValueError("document roots must be AS2 Objects")
         self._rng = ids.make_rng(seed)
         self._cursor = {}
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
-        closure = sorted(filter_closure(parent_type))
         written: list[Path] = []
         for index in range(1, count + 1):
             typ = closure[(index - 1) % len(closure)]
@@ -102,6 +104,8 @@ class FuzzGenerator:
     # ---------------------------------------------------------- structure
 
     def build(self, rng, typ: str, index: int) -> dict:
+        if typ not in ROOT_TYPES:
+            raise ValueError("document roots must be AS2 Objects")
         document: dict = {"@context": AP_CONTEXT}
         if rng.random() > 0.1:  # transient objects may omit id (AP 3.1)
             document["id"] = ids.identifier(rng, typ, index)
@@ -149,19 +153,6 @@ class FuzzGenerator:
         return typ
 
     def _mandatory(self, rng, document: dict, typ: str, index: int) -> None:
-        if typ in LINK_FAMILY:
-            document["href"] = ids.identifier(rng, typ, index)
-            if rng.random() < 0.5:
-                document["name"] = values.word(rng)
-            if rng.random() < 0.5:
-                document["hreflang"] = values.language(rng)
-            if rng.random() < 0.5:
-                document["mediaType"] = values.mime(rng)
-            if rng.random() < 0.4:
-                document["height"] = rng.randrange(16, 2048)
-            if rng.random() < 0.4:
-                document["width"] = rng.randrange(16, 2048)
-            return
         if typ == "Relationship":
             self._attach_ref(rng, document, typ, "subject", index)
             document["relationship"] = rng.choice(values.REL_TERMS)
@@ -250,7 +241,11 @@ class FuzzGenerator:
             forms = REFERENCE_FORMS
 
         key = prop
-        if prop == "items" or (typ == "Relationship" and prop == "object"):
+        if (
+            typ in ("Link", "Mention")
+            or prop == "items"
+            or (typ == "Relationship" and prop == "object")
+        ):
             key = f"{typ}:{prop}"
         form = forms[self._cycle(key, len(forms))]
         if len(form) == 2 and form[0] == form[1]:
@@ -261,11 +256,7 @@ class FuzzGenerator:
         if part == "public":
             return "as:Public"
         if part == "mention":
-            return {
-                "type": "Mention",
-                "href": values.actor_uri(rng),
-                "name": values.display_name(rng),
-            }
+            return self._embedded_link(rng, "Mention", values.actor_uri(rng), index)
         if part == "datetime":
             return values.datetime_string(rng)
         if part == "boolean":
@@ -305,6 +296,8 @@ class FuzzGenerator:
             iri = values.ref(rng, "note" if prop == "items" else typ, index)
 
         if part == "link":
+            if prop == "url":
+                return self._embedded_link(rng, "Link", iri, index)
             return values.media_link(rng, iri)
         if prop == "closed":
             # The AS2 context coerces bare strings here to xsd:dateTime.
@@ -359,6 +352,16 @@ class FuzzGenerator:
         doc[prop] = rng.choice(("Note", "Article", "Page", "Person"))
 
     # ------------------------------------------------------ object builders
+
+    def _embedded_link(self, rng, typ, href, index) -> dict:
+        # Only url and tag use this builder, so preview and attributedTo cannot recurse.
+        link = {"type": typ, "href": href}
+        if typ == "Mention":
+            link["name"] = values.display_name(rng)
+        for prop in properties_for(typ):
+            if prop not in link and rng.random() < 0.5:
+                self._attach(rng, link, typ, prop, index)
+        return link
 
     def _collection_obj(self, rng, typ, iri, page, index) -> dict:
         target = "CollectionPage" if page else "Collection"

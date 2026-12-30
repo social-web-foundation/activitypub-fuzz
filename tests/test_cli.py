@@ -28,11 +28,12 @@ def test_reject_nonpositive_count(tmp_path):
         )
 
 
-def test_reject_bad_parent_type(tmp_path):
+@pytest.mark.parametrize("parent", ["Note", "Link", "Mention"])
+def test_reject_bad_parent_type(tmp_path, parent):
     parser = build_parser()
     with pytest.raises(SystemExit):
         parser.parse_args(
-            ["--count", "5", "--directory", str(tmp_path), "--parent-type", "Note"]
+            ["--count", "5", "--directory", str(tmp_path), "--parent-type", parent]
         )
 
 

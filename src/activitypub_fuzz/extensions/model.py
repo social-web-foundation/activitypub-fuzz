@@ -21,6 +21,7 @@ class Extension:
     fields: Mapping[str, ValueBuilder]
     contexts: tuple[str, ...] = ()
     https_fields: tuple[str, ...] = ()
+    bindings: Mapping[str, str | dict] | None = None
 
 
 def iri(path: str) -> ValueBuilder:

@@ -1,14 +1,17 @@
 """Output validity: generated files must be legal, compacted AS2."""
 
 import json
+import random
 import re
 from pathlib import Path
+
+import pytest
 
 from activitypub_fuzz.extensions import EXTENSIONS
 from activitypub_fuzz.generator import FuzzGenerator
 from activitypub_fuzz.vocabulary import (
     ACTOR_TYPES,
-    CONTENT_TYPES,
+    TYPE_PARENTS,
     filter_closure,
     properties_for,
 )
@@ -117,7 +120,7 @@ def test_all_files_parse_with_context(tmp_path):
 
 
 def test_filename_matches_type_and_index(tmp_path):
-    _, files = generate("Link", 30, 5, tmp_path)
+    _, files = generate("Activity", 30, 5, tmp_path)
     assert len(files) == 30
     indexes = sorted(int(p.rsplit("-", 1)[1].split(".")[0]) for p in map(str, files))
     assert indexes == list(range(1, 31))
@@ -125,24 +128,25 @@ def test_filename_matches_type_and_index(tmp_path):
         stem = name[: -len(".jsonld")]
         typ, index = stem.rsplit("-", 1)
         assert 1 <= int(index) <= 30
-        as2_types = [t for t in types_of(obj) if not t.startswith("vcard:")]
-        assert typ == as2_types[0].lower(), (name, obj["type"])
+        assert typ == top_type(obj).lower(), (name, obj["type"])
 
 
 def test_respects_closure(tmp_path):
-    for parent in ("Object", "Link", "Activity", "Collection", "Actor", "Content"):
+    for parent in ("Object", "Activity", "Collection", "Actor", "Content"):
         closure = filter_closure(parent)
         _, files = generate(parent, 50, 99, tmp_path)
         for name, obj in load_all(files):
-            as2_types = [t for t in types_of(obj) if not t.startswith("vcard:")]
-            assert set(as2_types) <= closure, (parent, name, as2_types)
+            assert top_type(obj) in closure, (parent, name, obj["type"])
+            assert set(types_of(obj)) & TYPE_PARENTS.keys() <= closure
 
 
 def test_compact_terms_belong_to_declared_contexts(tmp_path):
     for name, obj in load_all(generate("Object", 240, 3, tmp_path)[1]):
         allowed = set(properties_for(top_type(obj))) | {"id", "type"}
         for ext in EXTENSIONS:
-            if top_type(obj) in ext.domains and ext.uri in contexts(obj):
+            if top_type(obj) in ext.domains and (ext.bindings or ext.uri) in contexts(
+                obj
+            ):
                 allowed.update(ext.fields)
         for entry in contexts(obj):
             if isinstance(entry, dict):
@@ -203,11 +207,37 @@ def test_public_address_uses_compact_iri(tmp_path):
         assert "Public" not in addresses, prop
 
 
-def test_link_family_has_href(tmp_path):
-    _, files = generate("Link", 30, 21, tmp_path)
+@pytest.mark.parametrize("typ", ["Link", "Mention", "LikeAction"])
+def test_only_as2_objects_can_be_document_roots(tmp_path, typ):
+    generator = FuzzGenerator()
+    with pytest.raises(ValueError, match="Object"):
+        generator.generate(1, typ, tmp_path, seed=21)
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(ValueError, match="Object"):
+        generator.build(random.Random(21), typ, 1)
+
+
+def test_embedded_links_and_mentions_have_href(tmp_path):
+    def nodes(value):
+        if isinstance(value, dict):
+            yield value
+            for key, child in value.items():
+                if key != "@context":
+                    yield from nodes(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from nodes(child)
+
+    seen = {"Link": set(), "Mention": set()}
+    _, files = generate("Object", 120, 21, tmp_path)
     for name, obj in load_all(files):
-        assert "href" in obj, name
-        assert isinstance(obj["href"], str)
+        assert top_type(obj) in filter_closure("Object")
+        for node in nodes(obj):
+            if "type" in node and top_type(node) in seen:
+                assert isinstance(node.get("href"), str) and node["href"], name
+                seen[top_type(node)].update(node)
+    for typ in seen:
+        assert set(properties_for(typ)) <= seen[typ]
 
 
 def test_ordered_collections_use_ordered_items(tmp_path):
@@ -258,12 +288,18 @@ def test_datetime_and_duration_shapes(tmp_path):
             assert DURATION_RE.match(obj["duration"]), (name, obj["duration"])
 
 
-def test_no_bare_third_party_types(tmp_path):
+def test_extension_types_have_context_mappings(tmp_path):
     for name, obj in load_all(generate("Object", 60, 66, tmp_path)[1]):
+        ctx = contexts(obj)
+        bindings = ctx[-1] if isinstance(ctx[-1], dict) else {}
         for t in types_of(obj):
-            if t.startswith("vcard:"):
-                continue  # extension co-type under the official AS2 context
-            assert t in filter_closure("Object") or t in {"Link", "Mention"}, (name, t)
+            if t in TYPE_PARENTS or t.startswith("vcard:"):
+                continue
+            if t.startswith("schema:"):
+                assert bindings["schema"] == "https://schema.org/"
+                assert t.removeprefix("schema:") in TYPE_PARENTS
+            else:
+                assert bindings.get(t) == "https://schema.org/" + t, (name, t)
 
 
 def test_seed_reproducibility_byte_identical(tmp_path):

@@ -30,6 +30,15 @@ def _hashtag(rng, doc):
     }
 
 
+def _sensitive_tag(rng, doc):
+    if boolean(rng, doc):
+        tag = {"type": "Mention", "href": values.actor_uri(rng)}
+    else:
+        tag = values.media_link(rng, iri("media")(rng, doc))
+    tag["sensitive"] = boolean(rng, doc)
+    return tag
+
+
 def _thread_root(rng, doc):
     items = doc.get("orderedItems")
     if items:
@@ -100,6 +109,7 @@ EXTENSIONS = (
         ACTORS,
         {"manuallyApprovesFollowers": boolean, "movedTo": iri("actors")},
     ),
-    Extension(MISCELLANY, CONTENT | {"Link", "Mention"}, {"sensitive": boolean}),
+    Extension(MISCELLANY, CONTENT, {"sensitive": boolean}),
+    Extension(MISCELLANY, CONTENT, {"tag": _sensitive_tag}),
     Extension(MISCELLANY, CONTENT, {"tag": _hashtag}),
 )

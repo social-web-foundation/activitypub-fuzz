@@ -4,9 +4,9 @@ import base64
 import hashlib
 import random
 
-from activitypub_fuzz.extensions import EXTENSIONS, extend
+from activitypub_fuzz.extensions import EXTENSIONS, extend, variants
 from activitypub_fuzz.generator import FuzzGenerator
-from activitypub_fuzz.vocabulary import AP_CONTEXT, TYPE_PARENTS
+from activitypub_fuzz.vocabulary import AP_CONTEXT, TYPE_PARENTS, filter_closure
 
 FEP = "https://w3id.org/fep/"
 SOCIAL = "https://purl.archive.org/socialweb/"
@@ -18,6 +18,17 @@ def documents(typ, count=96):
     generator = FuzzGenerator()
     rng = random.Random(41)
     return [generator.build(rng, typ, i) for i in range(1, count + 1)]
+
+
+def test_every_extension_variant_preserves_the_as2_root_type():
+    for typ in sorted(filter_closure("Object")):
+        for doc in documents(typ, len(variants(typ))):
+            types = doc["type"] if isinstance(doc["type"], list) else [doc["type"]]
+            assert types[0] == typ
+            assert len(types) == len(set(types))
+            ctx = doc["@context"]
+            if isinstance(ctx, list) and isinstance(ctx[-1], dict):
+                assert ctx[-1].get(typ, "as:" + typ) == "as:" + typ
 
 
 def test_every_profile_has_an_applicable_output():
@@ -38,7 +49,11 @@ def test_every_profile_has_an_applicable_output():
             before = dict(doc)
             extend(rng, doc, typ, (profile,))
             urls = [entry for entry in doc["@context"] if isinstance(entry, str)]
-            assert urls == [AP_CONTEXT, *profile.contexts, profile.uri]
+            if profile.bindings:
+                assert urls == [AP_CONTEXT, *profile.contexts]
+                assert doc["@context"][-1] == profile.bindings
+            else:
+                assert urls == [AP_CONTEXT, *profile.contexts, profile.uri]
             assert any(
                 doc.get(key) != before.get(key) for key in profile.fields
             ), profile.uri
@@ -83,7 +98,9 @@ def test_extensions_rotate_with_plain_documents():
             if ctx != AP_CONTEXT:
                 assert isinstance(ctx, list) and ctx[0] == AP_CONTEXT
                 urls = [entry for entry in ctx if isinstance(entry, str)]
-                assert len(urls) > 1 and len(urls) == len(set(urls))
+                assert len(ctx) > 1 and len(urls) == len(set(urls))
+                if len(urls) == 1:
+                    assert isinstance(ctx[-1], dict) and ctx[-1]
             if term in doc:
                 assert uri in ctx
 

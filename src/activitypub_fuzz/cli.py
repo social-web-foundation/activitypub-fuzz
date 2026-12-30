@@ -6,7 +6,7 @@ import sys
 from activitypub_fuzz.generator import FuzzGenerator
 from activitypub_fuzz.vocabulary import filter_closure
 
-PARENT_TYPES = ("Object", "Link", "Activity", "Collection", "Actor", "Content")
+PARENT_TYPES = ("Object", "Activity", "Collection", "Actor", "Content")
 
 
 def _positive_int(text: str) -> int:

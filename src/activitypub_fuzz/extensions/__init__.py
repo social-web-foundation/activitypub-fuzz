@@ -1,14 +1,16 @@
 """Offline, type-specific choices of JSON-LD extension terms."""
 
+from copy import deepcopy
 from functools import cache
 
-from . import actors, fep, social
+from . import actors, fep, schema, social
 from .model import ACTORS, Extension, iri
 
 EXTENSIONS = (
     *social.EXTENSIONS,
     *actors.EXTENSIONS,
     *fep.EXTENSIONS,
+    *schema.EXTENSIONS,
 )
 
 # Only combine profiles whose terms and value constraints are compatible.
@@ -19,6 +21,7 @@ PAIRS = (
     ("followersOf", "seekItem"),
     ("canReply", "interactionPolicy"),
     ("manuallyApprovesFollowers", "movedTo"),
+    ("headline", "sensitive"),
 )
 
 
@@ -89,6 +92,7 @@ def extend(rng, doc: dict, typ: str, profiles: tuple[Extension, ...]) -> None:
         doc["id"] = iri("actors")(rng, doc)
 
     fields = {}
+    bindings = {}
     contexts = [doc["@context"]]
     for profile in profiles:
         for key in profile.https_fields:
@@ -100,17 +104,21 @@ def extend(rng, doc: dict, typ: str, profiles: tuple[Extension, ...]) -> None:
             if (value := build(rng, doc)) is not None
         }
         if additions:
-            contexts.extend((*profile.contexts, profile.uri))
+            contexts.extend(profile.contexts)
+            if profile.bindings:
+                bindings.update(deepcopy(profile.bindings))
+            else:
+                contexts.append(profile.uri)
             fields.update(additions)
     if not fields:
         return
 
     contexts = list(dict.fromkeys(contexts))
-    bindings = _disambiguate(fields, contexts)
+    bindings.update(_disambiguate(fields, contexts))
     if bindings:
         contexts.append(bindings)
     doc["@context"] = contexts
-    for key in ("attachment", "tag", "to"):
+    for key in ("type", "attachment", "tag", "to"):
         if key in fields and key in doc:
             previous = doc[key]
             items = previous if isinstance(previous, list) else [previous]

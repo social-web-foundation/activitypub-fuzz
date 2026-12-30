@@ -84,9 +84,25 @@ def test_miscellany_terms():
     actor = fields(MISCELLANY, "Group")
     assert isinstance(actor["manuallyApprovesFollowers"], bool)
     assert actor["movedTo"].startswith("https://")
-    assert isinstance(fields(MISCELLANY, "Link")["sensitive"], bool)
     note = fields(MISCELLANY, "Note")
     assert isinstance(note["sensitive"], bool)
-    assert note["tag"]["type"] == "Hashtag"
-    assert note["tag"]["href"].startswith("https://")
-    assert note["tag"]["name"].startswith("#")
+
+
+def test_miscellany_tags_include_hashtags_and_sensitive_links():
+    rng = random.Random(42)
+    tags = [
+        profile.fields["tag"](rng, {"type": "Note"})
+        for profile in EXTENSIONS
+        if profile.uri == MISCELLANY
+        and "Note" in profile.domains
+        and "tag" in profile.fields
+        for _ in range(20)
+    ]
+    hashtags = [tag for tag in tags if tag["type"] == "Hashtag"]
+    assert hashtags
+    for tag in hashtags:
+        assert tag["href"].startswith("https://")
+        assert tag["name"].startswith("#")
+    links = [tag for tag in tags if "sensitive" in tag]
+    assert {link["type"] for link in links} == {"Link", "Mention"}
+    assert all(link["href"] and isinstance(link["sensitive"], bool) for link in links)
